@@ -1,0 +1,618 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>Giacomo - Verso la Spiaggia</title>
+<style>
+  :root{
+    --bg1:#87CEEB; --bg2:#B0E0E6; --panel: rgba(255,255,255,0.9);
+    --accent:#ffcc00; --danger:#ff6b6b; --text:#05233a;
+  }
+  html,body{height:100%;margin:0;font-family:Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial}
+  body{background:linear-gradient(to bottom,var(--bg1),var(--bg2));display:flex;align-items:center;justify-content:center}
+  #wrap{width:420px;max-width:96vw;height:760px;max-height:96vh;background:linear-gradient(#cfefff,#eaf9ff);border-radius:14px;box-shadow:0 12px 40px rgba(2,6,23,.25);position:relative;overflow:hidden}
+  canvas{width:100%;height:100%;display:block;border-radius:12px;background:transparent}
+  /* UI */
+  .topbar{position:absolute;top:10px;left:12px;right:12px;height:46px;display:flex;justify-content:space-between;align-items:center;z-index:30}
+  .status{background:var(--panel);padding:6px 10px;border-radius:10px;font-weight:700;color:var(--text);display:flex;gap:10px;align-items:center;box-shadow:0 4px 14px rgba(0,0,0,.08)}
+  .controls-hint{position:absolute;left:10px;bottom:12px;background:var(--panel);padding:8px 10px;border-radius:10px;font-size:12px;color:var(--text);z-index:30}
+  /* touch buttons */
+  .touch-controls{position:absolute;right:10px;bottom:12px;display:flex;gap:8px;z-index:30}
+  .btn{width:64px;height:64px;border-radius:12px;background:rgba(255,255,255,0.95);display:flex;align-items:center;justify-content:center;font-size:22px;box-shadow:0 6px 18px rgba(0,0,0,.12);user-select:none}
+  /* start / gameover overlays */
+  .overlay{position:absolute;left:0;right:0;top:0;bottom:0;display:flex;align-items:center;justify-content:center;flex-direction:column;z-index:50}
+  .panel{background:rgba(255,255,255,0.98);padding:18px;border-radius:12px;text-align:center;box-shadow:0 8px 30px rgba(0,0,0,.15)}
+  .bigbtn{margin-top:12px;padding:12px 18px;border-radius:10px;border:0;background:#ff7f50;color:#fff;font-weight:800}
+  .small{font-size:13px;color:#155;opacity:.9}
+  .title{font-size:22px;color:#d64040;font-weight:900;margin-bottom:6px;text-shadow:0 2px 0 rgba(255,255,255,.6)}
+  .mutebtn{position:absolute;top:12px;right:12px;z-index:60;background:rgba(255,255,255,0.85);border-radius:10px;padding:6px 8px}
+  /* mobile note */
+  .credits{position:absolute;left:12px;top:64px;font-size:11px;color:#123;opacity:.8;z-index:25}
+  @media (max-width:420px){
+    #wrap{height:90vh}
+  }
+</style>
+</head>
+<body>
+  <div id="wrap" role="application" aria-label="Gioco Giacomo">
+    <canvas id="game"></canvas>
+
+    <div class="topbar">
+      <div class="status" id="top-left">🍌 <span id="lives">3</span></div>
+      <div class="status" id="top-center">⭐ <span id="score">0</span> &nbsp; 💋 <span id="kisses">0</span></div>
+      <div class="status" id="top-right">⏱ <span id="time">0</span>s</div>
+    </div>
+
+    <div class="credits small">Touch: tap per saltare • Frecce/Space per controlli</div>
+
+    <div class="controls-hint">Comandi: ← → = muovi • ↑ / Space = salta</div>
+
+    <div class="touch-controls" aria-hidden="true">
+      <div class="btn" id="leftBtn">◀</div>
+      <div class="btn" id="jumpBtn">⬆</div>
+      <div class="btn" id="rightBtn">▶</div>
+    </div>
+
+    <button class="mutebtn" id="muteBtn" title="Muta audio">🔊</button>
+
+    <!-- Start overlay -->
+    <div class="overlay" id="startOverlay">
+      <div class="panel">
+        <div class="title">GIACOMO: VERSO LA SPIAGGIA</div>
+        <div class="small">Raccogli banane 🍌 per vite — evita tasse, orologi e lavoro — bacia la ragazza 💋 — prendi la tavola 🏄‍♂️</div>
+        <button id="startBtn" class="bigbtn">START</button>
+      </div>
+    </div>
+
+    <!-- Game Over / Win overlay -->
+    <div class="overlay" id="endOverlay" style="display:none">
+      <div class="panel" id="endPanel">
+        <div id="endText" style="font-weight:900;color:#b22222"></div>
+        <button id="retryBtn" class="bigbtn">RIPROVA</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+/* =========================================================
+   Gioco: index.html unico — logica, disegno e audio integrati
+   ========================================================= */
+
+(() => {
+  // Canvas setup
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const wrap = document.getElementById('wrap');
+
+  function resize() {
+    // Designed for vertical (mobile). The canvas internal size is scaled for crispness.
+    const DPR = window.devicePixelRatio || 1;
+    const W = wrap.clientWidth;
+    const H = wrap.clientHeight;
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    canvas.width = Math.floor(W * DPR);
+    canvas.height = Math.floor(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // UI elements
+  const startOverlay = document.getElementById('startOverlay');
+  const startBtn = document.getElementById('startBtn');
+  const endOverlay = document.getElementById('endOverlay');
+  const endText = document.getElementById('endText');
+  const retryBtn = document.getElementById('retryBtn');
+  const leftBtn = document.getElementById('leftBtn');
+  const rightBtn = document.getElementById('rightBtn');
+  const jumpBtn = document.getElementById('jumpBtn');
+  const muteBtn = document.getElementById('muteBtn');
+  const livesEl = document.getElementById('lives');
+  const scoreEl = document.getElementById('score');
+  const kissesEl = document.getElementById('kisses');
+  const timeEl = document.getElementById('time');
+
+  // Audio context + simple synth sounds & music
+  let audioCtx = null;
+  let bgmGain = null;
+  let bgmInterval = null;
+  let isMuted = false;
+
+  function initAudio() {
+    if (audioCtx) return;
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    bgmGain = audioCtx.createGain();
+    bgmGain.gain.value = 0.12;
+    bgmGain.connect(audioCtx.destination);
+  }
+
+  function playTone(freq, time = 0.12, type = 'sine', when = 0, vol = 0.3) {
+    if (!audioCtx) return;
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.connect(g); g.connect(bgmGain || audioCtx.destination);
+    o.type = type;
+    o.frequency.value = freq;
+    g.gain.setValueAtTime(vol, audioCtx.currentTime + when);
+    o.start(audioCtx.currentTime + when);
+    o.stop(audioCtx.currentTime + when + time);
+  }
+
+  // More pronounced effect sounds use separate small gain (not bgmGain)
+  function playEffect(freq, time = 0.08) {
+    if (!audioCtx) return;
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.connect(g); g.connect(audioCtx.destination);
+    o.type = 'square';
+    o.frequency.value = freq;
+    g.gain.setValueAtTime(0.35, audioCtx.currentTime);
+    o.start();
+    g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + time);
+    o.stop(audioCtx.currentTime + time + 0.02);
+  }
+
+  function startBGM() {
+    if (!audioCtx) return;
+    stopBGM();
+    // simple arpeggio loop
+    const notes = [440, 523.25, 659.25, 783.99];
+    let i = 0;
+    bgmInterval = setInterval(() => {
+      if (isMuted) return;
+      playTone(notes[i % notes.length], 0.25, 'sine', 0, 0.12);
+      i++;
+    }, 300);
+  }
+  function stopBGM() { if (bgmInterval) clearInterval(bgmInterval); bgmInterval = null; }
+
+  // Game state
+  const state = {
+    running: false,
+    time: 0,
+    lives: 3,
+    score: 0,
+    kisses: 0,
+    player: null,
+    enemies: [],
+    clocks: [],
+    bananas: [],
+    girl: null,
+    surf: null,
+    keys: {left:false,right:false,jump:false},
+  };
+
+  // Utility
+  function rand(a,b){ return Math.random()*(b-a)+a; }
+
+  // Entities (drawn as cartoon shapes)
+  function makePlayer() {
+    return {
+      x: 48,
+      y: wrap.clientHeight - 140,
+      w: 36,
+      h: 72,
+      vx: 0,
+      vy: 0,
+      speed: 3.2,
+      onGround: true,
+      invUntil: 0,
+      draw(ctx) {
+        // body
+        ctx.save();
+        ctx.translate(this.x, this.y);
+        // legs
+        ctx.fillStyle = '#2e6fb2';
+        roundRect(ctx, 6, this.h - 12, 10, 12, 4);
+        roundRect(ctx, this.w - 16, this.h - 12, 10, 12, 4);
+        // torso
+        ctx.fillStyle = '#1f497d';
+        roundRect(ctx, 0, 26, this.w, 28, 6);
+        // arms
+        ctx.fillStyle = '#f0c8a0';
+        ctx.fillRect(-8, 34, 12, 8); // left arm
+        ctx.fillRect(this.w-4, 34, 12, 8); // right arm
+        // head (calvo)
+        ctx.fillStyle = '#f0c8a0';
+        ctx.beginPath();
+        ctx.ellipse(this.w/2, 12, 14, 16, 0, 0, Math.PI*2);
+        ctx.fill();
+        // eyes
+        ctx.fillStyle = '#000';
+        ctx.beginPath(); ctx.ellipse(10, 8, 2.8, 3.6, 0,0,Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(22, 8, 2.8, 3.6, 0,0,Math.PI*2); ctx.fill();
+        // mouth
+        ctx.strokeStyle = '#8b4b2b'; ctx.lineWidth = 1; ctx.beginPath();
+        ctx.moveTo(10,18); ctx.quadraticCurveTo(18,22,26,18); ctx.stroke();
+        ctx.restore();
+      },
+      rect() { return {x:this.x,y:this.y,width:this.w,height:this.h}; }
+    };
+  }
+
+  function makeEnemy(x,y,label='TAX') {
+    return {
+      x, y, w:40, h:54, vx:1.2, label,
+      draw(ctx){
+        ctx.save();
+        ctx.translate(this.x,this.y);
+        // jacket body
+        ctx.fillStyle = '#4b5563';
+        roundRect(ctx,0,12,this.w,34,6);
+        // head
+        ctx.fillStyle = '#f1d6c2';
+        ctx.beginPath();
+        ctx.ellipse(this.w/2,6,12,12,0,0,Math.PI*2); ctx.fill();
+        // tie or briefcase
+        ctx.fillStyle = '#222';
+        ctx.fillRect(this.w-14,28,12,10); // briefcase to right
+        // arms
+        ctx.fillStyle = '#f1d6c2';
+        ctx.fillRect(-6,26,10,8);
+        ctx.fillRect(this.w-4,26,12,8);
+        // label small
+        ctx.fillStyle = '#fff'; ctx.font='10px Arial'; ctx.fillText(this.label,4,38);
+        ctx.restore();
+      },
+      update(){ this.x -= this.vx; if (this.x + this.w < -30) this.x = wrap.clientWidth + rand(40,260); },
+      rect(){ return {x:this.x,y:this.y,width:this.w,height:this.h}; }
+    };
+  }
+
+  function makeClock(x,y) {
+    return {
+      x,y,w:32,h:32,vx:2.6,
+      draw(ctx){
+        ctx.save(); ctx.translate(this.x,this.y);
+        ctx.fillStyle='#fff2b8';
+        ctx.beginPath(); ctx.arc(16,16,14,0,Math.PI*2); ctx.fill();
+        ctx.strokeStyle='#2980b9'; ctx.lineWidth=2; ctx.stroke();
+        ctx.fillStyle='#2980b9'; ctx.font='14px Arial'; ctx.fillText('⏰',8,22);
+        ctx.restore();
+      },
+      update(){ this.x -= this.vx; if (this.x + this.w < -40) { this.x = wrap.clientWidth + rand(40,380); } },
+      rect(){ return {x:this.x,y:this.y,width:this.w,height:this.h}; }
+    };
+  }
+
+  function makeBanana(x,y) {
+    return {
+      x,y,w:22,h:32,col:false,
+      draw(ctx){
+        if(this.col) return;
+        ctx.save(); ctx.translate(this.x,this.y);
+        ctx.fillStyle='#ffd35b';
+        ctx.beginPath(); ctx.ellipse(11,16,10,14,Math.PI/8,0,Math.PI*2); ctx.fill();
+        ctx.strokeStyle='#a76d14'; ctx.lineWidth=2; ctx.stroke();
+        ctx.restore();
+      },
+      rect(){ return {x:this.x,y:this.y,width:this.w,height:this.h}; }
+    };
+  }
+
+  function makeGirl(x,y) {
+    return {
+      x,y,w:36,h:66,kissed:false,
+      draw(ctx){
+        if(this.kissed) return;
+        ctx.save(); ctx.translate(this.x,this.y);
+        // hair long brown rectangle
+        ctx.fillStyle='#6b4226'; ctx.fillRect(0,0,this.w,this.h);
+        // face
+        ctx.fillStyle='#f5d6c6'; ctx.beginPath(); ctx.ellipse(this.w/2,18,10,12,0,0,Math.PI*2); ctx.fill();
+        // heart above
+        ctx.font='20px Arial'; ctx.fillStyle='#ff5b84'; ctx.fillText('❤',this.w/2 -8, -4);
+        ctx.restore();
+      },
+      rect(){ return {x:this.x,y:this.y,width:this.w,height:this.h}; }
+    };
+  }
+
+  function makeSurf(x,y) {
+    return {
+      x,y,w:64,h:22,taken:false,
+      draw(ctx){
+        if(this.taken) return;
+        ctx.save(); ctx.translate(this.x,this.y);
+        ctx.fillStyle='#ffcc66';
+        ctx.beginPath();
+        ctx.ellipse(this.w/2,this.h/2,this.w/2,this.h/2,Math.PI/8,0,Math.PI*2);
+        ctx.fill();
+        ctx.strokeStyle='#ff9f4d'; ctx.lineWidth=2; ctx.stroke();
+        ctx.restore();
+      },
+      rect(){ return {x:this.x,y:this.y,width:this.w,height:this.h}; }
+    };
+  }
+
+  // roundRect helper
+  function roundRect(ctx,x,y,w,h,r){ ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath(); ctx.fill(); }
+
+  // init world
+  function resetWorld() {
+    state.player = makePlayer();
+    const W = wrap.clientWidth;
+    const H = wrap.clientHeight;
+    state.enemies = [
+      makeEnemy(W - 40, H - 140, 'BOL'),
+      makeEnemy(W - 200, H - 150, 'TAX'),
+      makeEnemy(W + 120, H - 150, 'LAV')
+    ];
+    state.clocks = [ makeClock(W - 80, 60), makeClock(W + 80, 110) ];
+    state.bananas = [ makeBanana(160, H - 120), makeBanana(320, H - 160), makeBanana(520, H - 130) ];
+    state.girl = makeGirl(W + 260, H - 150);
+    state.surf = makeSurf(W + 480, H - 120);
+    state.time = 0;
+    state.lives = 3;
+    state.score = 0;
+    state.kisses = 0;
+    updateUI();
+  }
+
+  // UI updates
+  function updateUI() {
+    livesEl.textContent = state.lives;
+    scoreEl.textContent = state.score;
+    kissesEl.textContent = state.kisses;
+    timeEl.textContent = Math.floor(state.time);
+  }
+
+  // input handling
+  window.addEventListener('keydown', e => {
+    if (!state.running) return;
+    if (e.key === 'ArrowLeft') state.keys.left = true;
+    if (e.key === 'ArrowRight') state.keys.right = true;
+    if (e.key === 'ArrowUp' || e.key === ' ' ) state.keys.jump = true;
+  });
+  window.addEventListener('keyup', e => {
+    if (e.key === 'ArrowLeft') state.keys.left = false;
+    if (e.key === 'ArrowRight') state.keys.right = false;
+    if (e.key === 'ArrowUp' || e.key === ' ' ) state.keys.jump = false;
+  });
+
+  // touch buttons
+  leftBtn.addEventListener('touchstart', e => { e.preventDefault(); state.keys.left = true; }, {passive:false});
+  leftBtn.addEventListener('touchend', e => { e.preventDefault(); state.keys.left = false; }, {passive:false});
+  rightBtn.addEventListener('touchstart', e => { e.preventDefault(); state.keys.right = true; }, {passive:false});
+  rightBtn.addEventListener('touchend', e => { e.preventDefault(); state.keys.right = false; }, {passive:false});
+  jumpBtn.addEventListener('touchstart', e => { e.preventDefault(); state.keys.jump = true; }, {passive:false});
+  jumpBtn.addEventListener('touchend', e => { e.preventDefault(); state.keys.jump = false; }, {passive:false});
+
+  // canvas tap = jump or restart
+  canvas.addEventListener('touchstart', e => {
+    e.preventDefault();
+    if (!state.running) { startGame(); return; }
+    state.keys.jump = true;
+  }, {passive:false});
+  canvas.addEventListener('touchend', e => { state.keys.jump = false; }, {passive:false});
+
+  // mute
+  muteBtn.addEventListener('click', () => {
+    isMuted = !isMuted;
+    muteBtn.textContent = isMuted ? '🔇' : '🔊';
+    if (isMuted && audioCtx) bgmGain && (bgmGain.gain.value = 0);
+    else if (audioCtx) bgmGain && (bgmGain.gain.value = 0.12);
+  });
+
+  // start / retry handlers
+  startBtn.addEventListener('click', () => {
+    startOverlay.style.display = 'none';
+    // resume audio context on user gesture
+    initAudio();
+    startBGM();
+    state.running = true;
+    resetWorld();
+    lastTime = performance.now();
+    loop();
+  });
+
+  retryBtn.addEventListener('click', () => {
+    endOverlay.style.display = 'none';
+    startOverlay.style.display = 'none';
+    initAudio();
+    startBGM();
+    state.running = true;
+    resetWorld();
+    lastTime = performance.now();
+    loop();
+  });
+
+  // Sound effects wrappers
+  function sfxBanana(){ if (!audioCtx) return; playEffect(880,0.11); }
+  function sfxKiss(){ if (!audioCtx) return; playEffect(620,0.12); }
+  function sfxHit(){ if (!audioCtx) return; playEffect(220,0.14); }
+  function sfxYeah(){ if (!audioCtx) return; playEffect(1100,0.3); }
+
+  // collision
+  function collideRect(a,b){ return !(a.x + a.width < b.x || a.x > b.x + b.width || a.y + a.height < b.y || a.y > b.y + b.height); }
+
+  // main loop
+  let lastTime = 0;
+  function loop(now = 0) {
+    if (!state.running) return;
+    const dt = Math.min(40, now - lastTime);
+    lastTime = now;
+    update(dt/16);
+    render();
+    state.time += dt/1000;
+    updateUI();
+    requestAnimationFrame(loop);
+  }
+
+  // update world with dt in "steps"
+  function update(dt) {
+    const p = state.player;
+    // input to velocity
+    let mv = 0;
+    if (state.keys.left) mv -= p.speed;
+    if (state.keys.right) mv += p.speed;
+    p.vx = mv;
+
+    // jump
+    if (state.keys.jump && p.onGround) { p.vy = -12; p.onGround = false; state.keys.jump = false; }
+
+    // apply physics
+    p.vy += 0.8;
+    p.x += p.vx;
+    p.y += p.vy;
+    // ground and bounding
+    const groundY = wrap.clientHeight - 110;
+    if (p.y + p.h > groundY) { p.y = groundY - p.h; p.vy = 0; p.onGround = true; }
+
+    if (p.x < 8) p.x = 8;
+    if (p.x + p.w > wrap.clientWidth - 8) p.x = wrap.clientWidth - p.w - 8;
+
+    // enemies / clocks update
+    state.enemies.forEach(en => { en.update(); if (!p.invUntil || performance.now() > p.invUntil) { if (collideRect(p.rect(), en.rect())) { // hit
+          state.lives--; sfxHit(); p.invUntil = performance.now() + 900;
+          en.x += 120; // push enemy back
+          if (state.lives <= 0) gameOver();
+        } }});
+    state.clocks.forEach(c => { c.update(); if (collideRect(p.rect(), c.rect())) { state.lives--; sfxHit(); c.x += 180; if (state.lives <= 0) gameOver(); }});
+
+    // bananas
+    state.bananas.forEach(b => {
+      if (!b.col && collideRect(p.rect(), b.rect())) { b.col = true; state.lives++; state.score++; sfxBanana(); }
+    });
+
+    // girl
+    const g = state.girl;
+    if (g && !g.kissed && collideRect(p.rect(), g.rect())) {
+      g.kissed = true; state.kisses++; sfxKiss();
+      // invincibility short
+      p.invUntil = performance.now() + 6000;
+    }
+
+    // surf
+    if (!state.surf.taken && collideRect(p.rect(), state.surf.rect())) {
+      state.surf.taken = true;
+      // victory -> dance animation once then show win
+      sfxYeah();
+      state.running = false;
+      playVictoryDance().then(() => {
+        showEnd(true);
+      });
+    }
+  }
+
+  // Victory dance (simple)
+  function playVictoryDance(){
+    return new Promise(resolve => {
+      // small animation loop for 1.6s: move player left-right, up-down a bit
+      const p = state.player;
+      const startX = p.x;
+      const startY = p.y;
+      let t0 = performance.now();
+      function dance(now){
+        const dt = (now - t0)/1000;
+        p.x = startX + Math.sin(dt * 8) * 12;
+        p.y = startY - Math.abs(Math.sin(dt*3))*8;
+        render();
+        if (dt < 1.6) requestAnimationFrame(dance);
+        else { p.x = startX; p.y = startY; resolve(); }
+      }
+      requestAnimationFrame(dance);
+    });
+  }
+
+  function gameOver(){
+    state.running = false;
+    stopBGM();
+    // exact phrase requested
+    showEnd(false);
+  }
+
+  function showEnd(win){
+    endOverlay.style.display = 'flex';
+    endText.textContent = win ? "CE L'HAI FATTA! Giacomo è in spiaggia 🏖️" : "Game over: ti è finita una banana tra le chiappe!";
+  }
+
+  // render everything
+  function render(){
+    const W = wrap.clientWidth; const H = wrap.clientHeight;
+    ctx.clearRect(0,0,W,H);
+    // sky gradient + fixed clouds
+    const g = ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,'#cfefff'); g.addColorStop(1,'#eaf9ff');
+    ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+
+    // simple stylized clouds (fixed)
+    ctx.fillStyle = '#fff';
+    drawCloud(ctx, W*0.12, H*0.12, 60);
+    drawCloud(ctx, W*0.6, H*0.08, 46);
+    drawCloud(ctx, W*0.78, H*0.18, 36);
+
+    // ground
+    ctx.fillStyle = '#f5d591';
+    ctx.fillRect(0, H - 100, W, 100);
+    ctx.fillStyle = '#2e6fb2';
+    ctx.fillRect(0, H - 100, W, 18);
+
+    // platforms / small steps (decor)
+    ctx.fillStyle = '#4a7a3f';
+    for (let i=0;i<6;i++){
+      ctx.fillRect(i*W/6 + 20, H - 150 - (i%2)*20, W/8, 12);
+    }
+
+    // bananas
+    state.bananas.forEach(b => b.draw(ctx));
+
+    // clocks
+    state.clocks.forEach(c => c.draw(ctx));
+
+    // enemies
+    state.enemies.forEach(e => e.draw(ctx));
+
+    // girl
+    state.girl.draw(ctx);
+
+    // surf
+    state.surf.draw(ctx);
+
+    // player
+    state.player.draw(ctx);
+
+    // HUD (topbar drawn via DOM, so only decorative here if needed)
+  }
+
+  // drawCloud helper
+  function drawCloud(ctx,x,y,size){
+    ctx.beginPath();
+    ctx.ellipse(x,y,size*0.7,size*0.5,0,0,Math.PI*2);
+    ctx.ellipse(x+size*0.5,y+6,size*0.6,size*0.45,0,0,Math.PI*2);
+    ctx.ellipse(x-size*0.4,y+4,size*0.5,size*0.35,0,0,Math.PI*2);
+    ctx.fill();
+  }
+
+  // boot / init
+  resize();
+  resetWorld();
+
+  // small helper classes used earlier: implement update for enemy/clock/banana/girl/surf
+  // attach update/draw/rect methods to objects (we already defined draw/rect in factory)
+  // ensure simple animations
+  state.enemies.forEach(e => {
+    // already has update/draw in factory
+  });
+
+  // ensure update/draw exist on clocks/bananas/girl/surf
+  state.clocks.forEach(c => {});
+  state.bananas.forEach(b => {});
+  // replay initial render
+  render();
+
+  // expose some helpers to window for debugging
+  window._GG = { state, resetWorld, startGame: ()=>{ startBtn.click(); } };
+
+  // small accessibility: click anywhere on overlay start also starts
+  startOverlay.addEventListener('click', (e) => { if (e.target === startOverlay) startBtn.click(); });
+
+  // utility to load mobile audio on first user gesture (some browsers require it)
+  document.addEventListener('click', function one(){ initAudio(); document.removeEventListener('click', one); }, {once:true});
+
+})();
+</script>
+</body>
+</html>
